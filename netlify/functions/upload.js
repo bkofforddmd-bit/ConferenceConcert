@@ -113,6 +113,7 @@ exports.handler = async (event) => {
       if (body.facebook !== undefined) next.facebook = clip(body.facebook, 300);
       if (body.youtubeShort !== undefined) next.youtubeShort = clip(body.youtubeShort, 200);
       if (body.facebookReel !== undefined) next.facebookReel = clip(body.facebookReel, 300);
+      if (body.ytIntro !== undefined) next.ytIntro = clip(body.ytIntro, 1500);
       songs[i] = next;
       catalog.songs = songs;
       await putJSON(CATALOG_KEY, catalog);

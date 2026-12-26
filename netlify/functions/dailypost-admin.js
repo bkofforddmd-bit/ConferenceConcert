@@ -9,6 +9,7 @@
 //   { action:"settings", dailyTime }     -> time of day for the daily series, "HH:MM" Eastern
 //   { action:"voice", notes }            -> save the band's notes about their own voice
 //   { action:"forgetExample", songId }   -> drop one saved post from the voice examples
+//   { action:"ytIntro", songId }         -> Claude writes the opening paragraph of the YouTube description; saved on the song
 //   { action:"unpost", songId }          -> after deleting the post on Facebook by hand: forget the
 //                                           link on the song and mark the log entry, so it queues again
 //   Reels (the Studio's vertical video, song.reelUrl), three short steps from the Publish kit:
@@ -103,6 +104,19 @@ exports.handler = async (event) => {
       state.dailyTime = t;
       await dp.saveState(state);
       return json(200, { ok: true, dailyTime: t });
+    }
+    if (action === "ytIntro") {
+      const songId = clip(body.songId, 120);
+      const { getJSON, putJSON, CATALOG_KEY } = require("./_r2");
+      const catalog = await getJSON(CATALOG_KEY, { songs: [] });
+      const i = (catalog.songs || []).findIndex((s) => s.id === songId);
+      if (i < 0) return json(404, { error: "Song not found" });
+      const intro = await dp.draftYoutubeIntro(catalog.songs[i]);
+      // re-read before saving: the writing takes a few seconds and the catalog may have moved on
+      const fresh = await getJSON(CATALOG_KEY, { songs: [] });
+      const j = (fresh.songs || []).findIndex((s) => s.id === songId);
+      if (j >= 0) { fresh.songs[j].ytIntro = intro; fresh.songs[j].updatedAt = new Date().toISOString(); await putJSON(CATALOG_KEY, fresh); }
+      return json(200, { ok: true, intro });
     }
     if (action === "voice") {
       const state = await dp.loadState();

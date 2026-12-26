@@ -165,6 +165,47 @@ async function draftPost(song, opts) {
   return text;
 }
 
+// ---------- YouTube: the opening paragraph of a video description ----------
+const YT_INTRO_SYSTEM = `You write the opening paragraph of a YouTube video description for "Conference as a Concert": original songs inspired by General Conference talks of The Church of Jesus Christ of Latter-day Saints.
+
+One paragraph, 55 to 95 words, in this order:
+1. One short line in curly double quotes: the song's central lyric line, or a phrase from the talk, at most 18 words, exactly as written in the lyrics or the talk. End it with a period (or its own ! or ?) inside the closing quotation mark.
+2. This sentence, filled in from the details given: This original song is inspired by <speaker>’s <conference> General Conference message, “<talk title>.”
+3. Two sentences on what the message invites us to do and what it reminds us of, in warm, plain words (for example "Through his invitation to …, we are reminded that …"). The last sentence may end with an exclamation mark.
+
+Rules: stay truthful to the talk and invent nothing. No URLs, hashtags, emoji, lists or line breaks. Do not mention AI. Output only the paragraph.
+
+The finished style, from another song:
+“Lift up your heart and rejoice, for the hour of your mission is come.” This original song is inspired by Bishop Sean Douglas’s October 2026 General Conference message, “The Hour of Your Mission Is Come.” Through his invitation to serve, share the gospel, and bring others unto Christ, we are reminded that the Lord needs us and has prepared each of us for His work. There is a place for everyone in the gathering of Israel!`;
+async function draftYoutubeIntro(song, opts) {
+  const Anthropic = require("@anthropic-ai/sdk");
+  const client = new Anthropic();
+  const talk = opts && opts.talk != null ? opts.talk : await talkText(song.talkUrl);
+  const who = song.speaker && song.speaker !== "\u2014" ? song.speaker : "the speaker";
+  const user = [
+    "Song title: " + song.title,
+    "Speaker: " + who,
+    "Conference: " + (song.session || "General Conference"),
+    "Talk title: " + (song.talk || song.title),
+    song.blurb ? "What the band said about the song: " + song.blurb : "",
+    song.lyrics ? "Lyrics:\n" + clip(song.lyrics, 3000) : "",
+    talk ? "Full talk text:\n" + talk : "(The talk text could not be fetched. Work from the title, speaker and lyrics only, and stay general rather than inventing specifics.)",
+  ].filter(Boolean).join("\n\n");
+  const res = await client.beta.messages.create({
+    model: "claude-opus-5-5",
+    max_tokens: 3000,
+    betas: ["server-side-fallback-2026-07-01"],
+    fallbacks: "default",
+    output_config: { effort: "medium" },
+    system: [{ type: "text", text: YT_INTRO_SYSTEM, cache_control: { type: "ephemeral" } }],
+    messages: [{ role: "user", content: user }],
+  });
+  if (res.stop_reason === "refusal") throw new Error("The writing model declined this one.");
+  const text = res.content.filter((b) => b.type === "text").map((b) => b.text).join("").replace(/\s+/g, " ").trim();
+  if (!text) throw new Error("Empty paragraph");
+  return text;
+}
+
 // The draft plus the links, exactly as it will appear on Facebook. The post
 // always ends with a question to the reader: the writer puts one on its final
 // line (we move it below the links); a draft without one gets a stock question.
@@ -365,5 +406,5 @@ async function runOnce(opts = {}) {
 }
 
 module.exports = { STATE_KEY, APP_URL, DEFAULT_DAILY_TIME, scheduleDue, rememberVoice, seedVoice, VOICE_USE, localDate, localDateTime, loadState, saveState, loadSongs, confOf, buildQueue,
-  talkText, draftPost, composePost, resolvePage, fbCheck, fbPostVideo, runOnce,
+  talkText, draftPost, draftYoutubeIntro, composePost, resolvePage, fbCheck, fbPostVideo, runOnce,
   fbReelStart, fbReelUpload, fbReelFinish, fbReelStatus };

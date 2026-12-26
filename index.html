@@ -1292,7 +1292,7 @@ function ShareButton({title,text,url,label,small}){
 const needsPost=s=>!!((s.videoUrl&&(!ytId(s.youtube)||!s.facebook))||(s.reelUrl&&!s.facebookReel));
 const YT_CHANNEL="ConferenceAsAConcert";
 const AI_DISCLAIMER="This music and video presentation is not an official production of The Church of Jesus Christ of Latter-day Saints and is not endorsed by the Church. The creators of this presentation fully and wholeheartedly sustain and support the Church, its leaders, doctrines, and teachings.";
-function publishTexts(song){
+function publishTexts(song,introOverride){
   const appUrl=location.origin+location.pathname;
   const songUrl=appUrl+"?song="+encodeURIComponent(song.id);
   const who=(song.speaker&&song.speaker!=="—")?song.speaker:"";
@@ -1307,17 +1307,25 @@ function publishTexts(song){
     (who?" by "+who:"")+(conf?", "+conf:"")+".";
   const hashtags=["#GeneralConference","#ConferenceAsAConcert","#ComeUntoChrist","#LDSMusic"].concat(lastName?["#"+lastName]:[]).join(" ");
   const lyrics=(song.lyrics||"").replace(/\r/g,"").trim();
+  // The opening paragraph: the one saved on the song (Claude-written or the
+  // band's), else a plain sentence built from the song's details.
+  const defaultIntro="This original song is inspired by "+(who?who+"’s ":"the ")+(conf||"General Conference")+" message"+
+    (song.talk?", “"+song.talk+".”":".")+(song.blurb?" "+song.blurb:"");
+  const intro=String(introOverride!=null?introOverride:(song.ytIntro||"")).trim()||defaultIntro;
+  // Laid out the way the band posts it: talk link, opening, share, subscribe, app links.
   const body=[
-    lead,
-    song.blurb||"",
-    "",
     song.talkUrl?"Read or watch the talk: "+song.talkUrl:"",
-    "Listen & sing along in the app: "+songUrl,
-    song.companion?"Read the talk beside the lyrics: "+songUrl+"&talk=1":"",
-    "More conference songs: "+appUrl,
+    "",
+    intro,
     "",
     "If this message touched your heart, please share this video with someone who may need hope.",
+    "",
     "👍 Like the video · 🔔 Subscribe to the channel · Turn on notifications",
+    "",
+    "Listen & sing along in the app: "+songUrl,
+    song.companion?"Read the talk beside the lyrics: "+songUrl+"&talk=1":"",
+    "",
+    "More conference songs: "+appUrl,
   ];
   const tail=["",AI_DISCLAIMER,"",hashtags];
   const squash=arr=>arr.filter((x,i,a)=>!(x===""&&a[i-1]==="")).join("\n").replace(/^\n+|\n+$/g,"");
@@ -1333,7 +1341,7 @@ function publishTexts(song){
     (talkView?"\n📖 Read the talk beside the lyrics: "+talkView:"")+
     (song.talkUrl?"\n📖 Read the talk: "+song.talkUrl:"")+
     "\n\n#GeneralConference #ConferenceAsAConcert";
-  return {title,description,descriptionLyrics,facebook,tags,songUrl,talkView};
+  return {title,description,descriptionLyrics,facebook,tags,songUrl,talkView,intro,isDefaultIntro:intro===defaultIntro};
 }
 function CopyBox({label,text,rows,onChange}){
   const [done,setDone]=useState("");
@@ -1594,6 +1602,9 @@ function PublishKit({song,onEdited}){
   const [open,setOpen]=useState(false);
   const [withLyrics,setWithLyrics]=useState(true);
   const [ytf,setYtf]=useState(null);   // band's edits to the YouTube title / description / tags
+  const [intro,setIntro]=useState(null); // opening paragraph being edited (null = what the song has)
+  const [introBusy,setIntroBusy]=useState("");
+  const [introMsg,setIntroMsg]=useState("");
   const [copiedAll,setCopiedAll]=useState(false);
   const [facts,setFacts]=useState(null); // {dur,w,h,mb}
   const [dl,setDl]=useState("");       // "" | "working" | "done" | "fallback"
@@ -1603,8 +1614,28 @@ function PublishKit({song,onEdited}){
   const [fr,setFr]=useState(song.facebookReel||"");
   const [save,setSave]=useState("idle");
   const [msg,setMsg]=useState("");
-  const texts=useMemo(()=>publishTexts(song),[song]);
+  const texts=useMemo(()=>publishTexts(song,intro),[song,intro]);
   useEffect(()=>{setYtf(null);},[texts]);
+  async function writeIntro(){
+    setIntroBusy("write");setIntroMsg("");
+    try{
+      const r=await fetch(`${API}/dailypost-admin`,{method:"POST",headers:{"Content-Type":"application/json","x-upload-password":sessionStorage.getItem("cac_pw")||""},
+        body:JSON.stringify({action:"ytIntro",songId:song.id})});
+      const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||("HTTP "+r.status));
+      setIntro(d.intro);setIntroMsg("Written and saved on the song.");
+    }catch(err){setIntroMsg(err.message);}
+    setIntroBusy("");
+  }
+  async function saveIntro(){
+    setIntroBusy("save");setIntroMsg("");
+    try{
+      const r=await fetch(`${API}/upload`,{method:"POST",headers:{"Content-Type":"application/json","x-upload-password":sessionStorage.getItem("cac_pw")||""},
+        body:JSON.stringify({action:"links",id:song.id,ytIntro:(intro||"").trim()})});
+      const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||("HTTP "+r.status));
+      setIntroMsg("Saved on the song.");
+    }catch(err){setIntroMsg(err.message);}
+    setIntroBusy("");
+  }
   const ytText=Object.assign({title:texts.title,description:withLyrics?texts.descriptionLyrics:texts.description,tags:texts.tags},
     Object.fromEntries(Object.entries(ytf||{}).filter(([,v])=>v!==undefined)));
   const setYt3=(k,v)=>setYtf(f=>({...(f||{}),[k]:v}));
@@ -1706,7 +1737,13 @@ function PublishKit({song,onEdited}){
       e("label",{style:{display:"flex",alignItems:"center",gap:8,fontSize:12.5,color:C.src,marginTop:10}},
         e("input",{type:"checkbox",checked:withLyrics,onChange:ev=>{setWithLyrics(ev.target.checked);setYtf(f=>f?{...f,description:undefined}:f);}}),
         "Include the lyrics in the description"),
-      e(CopyBox,{label:"Description ("+ytText.description.length+"/5000)",text:ytText.description,rows:withLyrics?12:9,onChange:v=>setYt3("description",v)}),
+      e(CopyBox,{label:"Opening paragraph"+(texts.isDefaultIntro?" (plain version: ask Claude for a fuller one, or write your own)":""),text:texts.intro,rows:5,onChange:v=>setIntro(v)}),
+      e("div",{style:{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",marginTop:6}},
+        e("button",{onClick:writeIntro,disabled:!!introBusy,style:{...btn,borderColor:C.gold,color:C.gold}},
+          introBusy==="write"?"Writing…":(texts.isDefaultIntro?"✨ Write the opening with Claude":"✨ Rewrite with Claude")),
+        intro!=null&&e("button",{onClick:saveIntro,disabled:!!introBusy,style:btn},introBusy==="save"?"Saving…":"Save my opening"),
+        introMsg&&e("span",{style:{fontSize:12.5,color:/Saved|Written/.test(introMsg)?C.src:"#E66A5C"}},introMsg)),
+      e(CopyBox,{label:"Description ("+ytText.description.length+"/5000)",text:ytText.description,rows:withLyrics?14:11,onChange:v=>setYt3("description",v)}),
       e(CopyBox,{label:"Tags (paste in the Tags box)",text:ytText.tags,rows:2,onChange:v=>setYt3("tags",v)}),
 
       step(3,"Facebook"),
